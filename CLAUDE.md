@@ -88,7 +88,9 @@ Things that live in existing stores rather than their own:
   Mående view so the positive end is always on the right. Only the display is
   flipped; stored values keep their meaning.
 - Idag order: greeting -> status chips -> "Hur är det idag?" -> "Läget just nu" -> Undvik.
-  The check-in collapses to a summary of her four faces once all four scales are
+  The check-in has a "Kort | Lång" switch (`localStorage` `idag-variant`, `idagKeys()`):
+  short = the four `QUICK_KEYS`, long = all `MOOD_METRICS` grouped by area.
+  The check-in collapses to a summary of her four faces once all scales of the chosen variant are
   filled (`quickEdit` = date string, "Ändra"/"Klar" toggles it, only valid for today).
   `buildLage` is one card that is always shown: AI signal (`daglig-koll`, "Känner du igen
   det här?") > heavy period > nothing logged in 3 days > calm. "Tyngre period" is
@@ -161,6 +163,8 @@ Things that live in existing stores rather than their own:
 Setup steps (VAPID keys, Edge Function, schedule) are in
 `supabase/NOTISER-UPPSATTNING.md`.
 
+- The local "Dags att ta escitalopram" notification on app open (`maybeNotifyMorning`) is
+  skipped in partner mode.
 - **Web Push**: Settings has a "Notiser" card. The constant `VAPID_PUBLIC_KEY`
   in `index.html` is empty until push is set up (the card then says so); only
   the public key may live in the repo. Subscriptions are upserted into the
@@ -184,7 +188,10 @@ Setup steps (VAPID keys, Edge Function, schedule) are in
   loggat idag än." + the last logged day before today and its level; an ⓘ on
   the status line shows timestamps: `last_mood` = {date, logged_at (her
   `updatedAt`), synced_at (server `updated_at`)} from `partner_overview()`
-  (`supabase/partner-tid.sql`) and `fetchedAt` set by `checkPartner()`), the
+  (`supabase/partner-tid.sql`) and `fetchedAt` set by `checkPartner()`),
+  a "Tabletten" card (`courseRhythm()`: ongoing course day N, or days since the last
+  course, the usual gap and "om ungefär N dagar"/"nu brukar det vara dags", plus the latest
+  AI check when the signal card is not shown), the
   signal card (`text_partner`) and the shared "helps" card (heavier period only),
   plus her feedback. Medicine, 7-day trend/bars and the month calendar were removed
   from the UI; the RPC still returns them (trimming `partner_overview()` is a
