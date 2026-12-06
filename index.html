@@ -764,6 +764,11 @@
     /* Stödkortet för tyngre dagar (Idag). Lugnt och varmt – inga larmfärger. */
     .quick-ok { color: var(--muted); font-size: 0.85rem; font-weight: 400; }
     .support-title { font-size: 1.05rem; font-weight: 600; margin-top: 4px; }
+    .quick-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .quick-variants { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 9px; }
+    .quick-variants button { border: 0; border-radius: 7px; padding: 4px 7px; font: inherit; font-size: 0.76rem; color: var(--muted); background: transparent; cursor: pointer; }
+    .quick-variants button[aria-pressed="true"] { color: var(--text); background: var(--accent-soft); }
+    .quick-group { margin: 14px 0 4px; color: var(--muted); font-size: 0.78rem; font-weight: 700; }
     .support-group {
       margin-top: 16px;
       font-size: 0.72rem;
@@ -2551,18 +2556,13 @@
 
     /* --- Bygg STATISTIK (visas bara när ingen omgång pågår) --- */
     function buildStats(courses, daysByCourse) {
-      const ended = courses
-        .filter((c) => !c.active && c.slutdatum)
-        .sort((a, b) => a.startdatum.localeCompare(b.startdatum));
+      const rhythm = courseRhythm(courses, todayISO());
+      const ended = rhythm.ended;
 
       // Inget att visa förrän minst en omgång är avslutad – dölj snyggt.
       if (ended.length === 0) return "";
 
-      // Dagar sedan den senast avslutade omgången.
-      const lastSlut = ended.reduce(
-        (mx, c) => (c.slutdatum > mx ? c.slutdatum : mx), ended[0].slutdatum
-      );
-      const since = daysBetween(lastSlut, todayISO());
+      const since = rhythm.since;
 
       // Snittlängd (antal loggade dagar) och snittligt mellanrum mellan omgångar.
       const lengths = ended
@@ -2571,12 +2571,7 @@
       const avgLen = lengths.length
         ? Math.round(lengths.reduce((a, b) => a + b, 0) / lengths.length) : null;
 
-      const gaps = [];
-      for (let i = 1; i < ended.length; i++) {
-        gaps.push(daysBetween(ended[i - 1].slutdatum, ended[i].startdatum));
-      }
-      const avgGap = gaps.length
-        ? Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length) : null;
+      const avgGap = rhythm.avgGap;
 
       let html = '<div class="card">';
       html += '<div class="status-eyebrow" style="color:var(--muted)">Mönster</div>';
@@ -2603,6 +2598,32 @@
       }
       html += "</div>";
       return html;
+    }
+
+    // Samlad rytmik för avslutade och pågående omgångar.
+    function courseRhythm(courses, today) {
+      const ended = courses
+        .filter((c) => !c.active && c.slutdatum)
+        .sort((a, b) => a.startdatum.localeCompare(b.startdatum));
+      const active = courses.find((c) => c.active) || null;
+      const lastEnd = ended.reduce(
+        (latest, c) => (!latest || c.slutdatum > latest ? c.slutdatum : latest), ""
+      );
+      const since = lastEnd ? daysBetween(lastEnd, today) : null;
+      const gaps = [];
+      for (let i = 1; i < ended.length; i++) {
+        gaps.push(daysBetween(ended[i - 1].slutdatum, ended[i].startdatum));
+      }
+      const avgGap = gaps.length
+        ? Math.round(gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length) : null;
+      return {
+        active,
+        activeDay: active ? daysBetween(active.startdatum, today) + 1 : null,
+        since,
+        avgGap,
+        remaining: avgGap != null && since != null ? avgGap - since : null,
+        ended,
+      };
     }
 
     /* --- Bygg HISTORIK (tidslinje, nyast först) --- */
@@ -3441,6 +3462,21 @@
 
     // De fyra skalorna i snabbloggningen på Idag (id:n ur MOOD_METRICS).
     const QUICK_KEYS = ["humor", "angest", "irritabilitet", "magbesvar"];
+    let idagVariant = "kort";
+    try {
+      const savedVariant = localStorage.getItem(lsKey("idag-variant"));
+      if (savedVariant === "kort" || savedVariant === "lang") idagVariant = savedVariant;
+    } catch (_) {}
+    function idagKeys() {
+      return idagVariant === "lang" ? MOOD_METRICS.map((m) => m.id) : QUICK_KEYS;
+    }
+    function idagVariantButtons() {
+      return '<div class="quick-variants" aria-label="Antal skalor">' +
+        '<button type="button" data-act="idag-variant" data-variant="kort" aria-pressed="' +
+        (idagVariant === "kort") + '">Kort</button>' +
+        '<button type="button" data-act="idag-variant" data-variant="lang" aria-pressed="' +
+        (idagVariant === "lang") + '">Lång</button></div>';
+    }
 
     // Tidsanpassad hälsning – hålls enkel och varm.
     function greetingFor(d) {
@@ -3488,9 +3524,10 @@
     const QUICK_SHORT = { humor: "Humör", angest: "Ångest", irritabilitet: "Irritation", magbesvar: "Mage" };
     function buildIdagMood(moodRec) {
       const scores = (moodRec && moodRec.scores) || {};
-      const metrics = QUICK_KEYS.map((id) => MOOD_METRICS.find((m) => m.id === id));
-      const filled = QUICK_KEYS.filter((id) => scores[id] != null).length;
-      const done = filled === QUICK_KEYS.length;
+      const keys = idagKeys();
+      const metrics = keys.map((id) => MOOD_METRICS.find((m) => m.id === id));
+      const filled = keys.filter((id) => scores[id] != null).length;
+      const done = filled === keys.length;
       const flash = quickFlash ? ' <span class="quick-ok" aria-label="Sparat">✓</span>' : "";
       // Är något avmarkerat slutar ändringsläget, så nästa fjärde tryck fäller ihop igen.
       if (!done) quickEdit = "";
@@ -3498,14 +3535,16 @@
 
       // Hopfälld sammanfattning: samma emoji som skalan visar för hennes val.
       if (done && !editing) {
-        const faces = metrics.map((m) => {
+        const summaryMetrics = QUICK_KEYS.map((id) => MOOD_METRICS.find((m) => m.id === id));
+        const faces = summaryMetrics.map((m) => {
           const i = scores[m.id] - 1;
           return '<div class="quick-sum-item"><span class="quick-sum-emoji">' + EMOJI[m.scale][i] +
             '</span><span class="quick-sum-label">' + (QUICK_SHORT[m.id] || m.label) + "</span></div>";
         }).join("");
-        const aria = metrics.map((m) => m.label + ": " + EMOJI_TEXT[m.scale][scores[m.id] - 1]).join(", ");
+        const aria = summaryMetrics.map((m) => m.label + ": " + EMOJI_TEXT[m.scale][scores[m.id] - 1]).join(", ");
         return '<div class="card" id="quick-card">' +
-          '<div class="support-title">Hur är det idag?' + flash + "</div>" +
+          '<div class="quick-head"><div class="support-title">Hur är det idag?' + flash +
+          "</div>" + idagVariantButtons() + "</div>" +
           '<div class="quick-done" style="margin-top:6px">Klart för idag 💗</div>' +
           '<div class="quick-sum" role="img" aria-label="' + aria + '">' + faces + "</div>" +
           '<div class="quick-btns">' +
@@ -3514,11 +3553,22 @@
           "</div></div>";
       }
 
-      // Utfälld: alla fyra skalor, med hennes val markerade.
+      // Utfälld: skalorna i vald variant, med hennes val markerade.
       let html = '<div class="card" id="quick-card">';
-      html += '<div class="support-title">Hur är det idag?' + flash + "</div>";
-      html += '<p class="status-sub" style="margin:6px 0 0">Fyra tryck räcker.</p>';
-      html += metrics.map((m) => quickRow(m, scores[m.id])).join("");
+      html += '<div class="quick-head"><div class="support-title">Hur är det idag?' + flash +
+        "</div>" + idagVariantButtons() + "</div>";
+      html += idagVariant === "lang"
+        ? '<p class="status-sub" style="margin:6px 0 0">Alla skalor – fyll i det du vill.</p>'
+        : '<p class="status-sub" style="margin:6px 0 0">Fyra tryck räcker.</p>';
+      let previousGroup = "";
+      metrics.forEach((m) => {
+        if (idagVariant === "lang" && m.group !== previousGroup) {
+          const groupLabel = { kanslor: "Känslor", kropp: "Kropp", somn: "Sömn" }[m.group];
+          html += '<div class="quick-group">' + groupLabel + "</div>";
+          previousGroup = m.group;
+        }
+        html += quickRow(m, scores[m.id]);
+      });
       // I ändringsläge: "Klar" fäller ihop kortet igen.
       if (done) {
         html += '<div class="quick-done">Klart för idag 💗</div>';
@@ -3831,6 +3881,8 @@
       const hadQuickFocus = !!(qcOld && ae && qcOld.contains(ae));
       const focusFace = hadQuickFocus && ae.matches && ae.matches(".face[data-qid]")
         ? { qid: ae.dataset.qid, value: ae.dataset.value } : null;
+      const focusVariant = hadQuickFocus && ae.matches && ae.matches('[data-act="idag-variant"]')
+        ? ae.dataset.variant : null;
       const [moodRec, courses, meds, bleed, mood1, mood2, helps, avoid, signal, allMood, pauses] = await Promise.all([
         getRecord("mood", today), getAll("courses"),
         getAll("medication"), getAll("bleeding"),
@@ -3880,7 +3932,9 @@
         const qc = document.getElementById("quick-card");
         let target = null;
         if (qc) {
-          if (focusFace && !qc.querySelector("[data-act=quick-done]")) {
+          if (focusVariant) {
+            target = qc.querySelector('[data-act="idag-variant"][data-variant="' + focusVariant + '"]');
+          } else if (focusFace && !qc.querySelector("[data-act=quick-done]")) {
             // Fortfarande utfälld och ofullständig: behåll fokus på samma val.
             target = qc.querySelector('.face[data-qid="' + focusFace.qid + '"][data-value="' + focusFace.value + '"]');
           }
@@ -3947,6 +4001,15 @@
           quickEdit = todayISO();
           await renderIdag();
           break;
+        case "idag-variant": {
+          const variant = actEl.dataset.variant;
+          if (variant !== "kort" && variant !== "lang") break;
+          idagVariant = variant;
+          try { localStorage.setItem(lsKey("idag-variant"), idagVariant); }
+          catch (err) { console.error("Spara Idag-variant", err); }
+          await renderIdag();
+          break;
+        }
         case "quick-done":
           quickEdit = "";
           await renderIdag();
@@ -5279,7 +5342,8 @@
       }
       const today = todayISO();
       const courses = d.courses || [];
-      const active = courses.find((c) => c.active) || null;
+      const rhythm = courseRhythm(courses, today);
+      const active = rhythm.active;
       const dayBy = new Map((d.days || []).map((x) => [x.date, x]));
       let html = "";
 
@@ -5316,9 +5380,38 @@
       }
       html += "</div>";
 
-      // Signalen: bara den korta raden som är skriven för partnern.
+      // Tablettkortet visar rytmen; AI-texten finns här bara när signalkortet döljs.
       const s = d.signal;
-      if (s && s.dags && s.text_partner && s.date >= shiftDate(today, -2) && !active) {
+      const signalCardVisible = !!(s && s.dags && s.text_partner &&
+        s.date >= shiftDate(today, -2) && !active);
+      if (active || rhythm.ended.length || s) {
+        html += '<div class="card"><div class="status-eyebrow">Tabletten</div>';
+        if (active) {
+          html += '<p class="status-sub" style="margin:8px 0 0">Hon är i en omgång just nu – dag ' +
+            rhythm.activeDay + ".</p>";
+        } else if (rhythm.ended.length) {
+          html += '<div class="stat-row"><span>Sedan förra omgången</span>' +
+            '<span class="stat-val">' + dagar(rhythm.since) + "</span></div>";
+          if (rhythm.avgGap != null) {
+            html += '<div class="stat-row"><span>Brukar gå mellan omgångarna</span>' +
+              '<span class="stat-val">ungefär ' + dagar(rhythm.avgGap) + "</span></div>";
+            html += rhythm.remaining > 3
+              ? '<p class="stat-lead">Om mönstret håller kan nästa omgång närma sig ' +
+                "om ungefär " + dagar(rhythm.remaining) + ".</p>"
+              : '<p class="stat-lead">Nu brukar det vara ungefär dags – en lugn påminnelse kan hjälpa. 💗</p>';
+          }
+        }
+        if (s && !signalCardVisible) {
+          const aiText = s.dags && s.text_partner
+            ? escapeHTML(s.text_partner) + " (" + escapeHTML(fmtShort(s.date)) + ")"
+            : "Appens koll " + escapeHTML(fmtShort(s.date)) + ": inga tecken just nu.";
+          html += '<p class="status-sub" style="margin:8px 0 0">' + aiText + "</p>";
+        }
+        html += "</div>";
+      }
+
+      // Signalen: bara den korta raden som är skriven för partnern.
+      if (signalCardVisible) {
         html += '<div class="card"><div class="support-title">Det kan vara dags 💗</div>' +
           '<p class="status-sub" style="margin:6px 0 0">' + escapeHTML(s.text_partner) + "</p>" +
           '<p class="hint" style="margin-top:8px">' + fmtLong(s.date) + "</p></div>";
