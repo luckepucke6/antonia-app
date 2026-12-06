@@ -3549,8 +3549,9 @@
           '<div class="quick-sum" role="img" aria-label="' + aria + '">' + faces + "</div>" +
           '<div class="quick-btns">' +
           '<button type="button" class="btn secondary" data-act="quick-edit">Ändra</button>' +
-          '<button type="button" class="btn secondary" data-act="mood">Fyll i mer i Mående</button>' +
-          "</div></div>";
+          (idagVariant === "kort"
+            ? '<button type="button" class="btn secondary" data-act="mood">Fyll i mer i Mående</button>'
+            : "") + "</div></div>";
       }
 
       // Utfälld: skalorna i vald variant, med hennes val markerade.
@@ -3558,7 +3559,7 @@
       html += '<div class="quick-head"><div class="support-title">Hur är det idag?' + flash +
         "</div>" + idagVariantButtons() + "</div>";
       html += idagVariant === "lang"
-        ? '<p class="status-sub" style="margin:6px 0 0">Alla skalor – fyll i det du vill.</p>'
+        ? '<p class="status-sub" style="margin:6px 0 0">Allt från Mående – fyll i det du vill.</p>'
         : '<p class="status-sub" style="margin:6px 0 0">Fyra tryck räcker.</p>';
       let previousGroup = "";
       metrics.forEach((m) => {
@@ -3566,29 +3567,57 @@
           const groupLabel = { kanslor: "Känslor", kropp: "Kropp", somn: "Sömn" }[m.group];
           html += '<div class="quick-group">' + groupLabel + "</div>";
           previousGroup = m.group;
+          if (m.group === "somn") {
+            html += '<div class="metric"><div class="metric-label">Antal timmar sovna</div>' +
+              '<div class="sleep-row">' +
+              '<button type="button" class="stepper" data-act="idag-sleep-step" data-delta="-0.5" aria-label="Minska">−</button>' +
+              '<input type="number" id="idag-sleep" inputmode="decimal" step="0.5" min="0" max="14" ' +
+              'placeholder="t.ex. 7,5" value="' +
+              escapeHTML(moodRec && moodRec.sleepHours != null ? moodRec.sleepHours : "") + '" />' +
+              '<button type="button" class="stepper" data-act="idag-sleep-step" data-delta="0.5" aria-label="Öka">+</button>' +
+              '<span class="unit">tim</span></div></div>';
+          }
         }
         html += quickRow(m, scores[m.id]);
       });
+      if (idagVariant === "lang") {
+        const selected = new Set((moodRec && moodRec.tags) || []);
+        const tags = visibleTags().slice();
+        const all = allTags();
+        selected.forEach((id) => {
+          if (tags.some((tag) => tag.id === id)) return;
+          const known = all.find((tag) => tag.id === id);
+          tags.push({ id, label: known ? known.label : id });
+        });
+        html += '<div class="quick-group">Snabbval</div><div class="tag-group" id="idag-tags">' +
+          tags.map((tag) =>
+            '<button class="tag-opt' + (selected.has(tag.id) ? " selected" : "") +
+            '" type="button" data-idag-tag="' + escapeHTML(tag.id) + '" aria-pressed="' +
+            selected.has(tag.id) + '">' + escapeHTML(tag.label) + "</button>").join("") + "</div>";
+        html += '<div class="quick-group">Övrigt</div><textarea class="note" id="idag-note" ' +
+          'placeholder="Valfritt – triggers, tankar, mat som påverkat magen …">' +
+          escapeHTML((moodRec && moodRec.note) || "") + "</textarea>";
+      }
       // I ändringsläge: "Klar" fäller ihop kortet igen.
       if (done) {
         html += '<div class="quick-done">Klart för idag 💗</div>';
         html += '<button type="button" class="btn" data-act="quick-done">Klar</button>';
-        html += '<button type="button" class="btn secondary" data-act="mood">Fyll i mer i Mående</button>';
+        if (idagVariant === "kort") {
+          html += '<button type="button" class="btn secondary" data-act="mood">Fyll i mer i Mående</button>';
+        }
       }
       return html + "</div>";
     }
 
-    // Spara ett tryck direkt: slå ihop med dagens post och bevara allt annat.
-    // Köas så att snabba tryck i rad inte skriver över varandra.
+    // Spara en ändring direkt och bevara dagens övriga fält.
     let quickChain = Promise.resolve();
     let medBusy = false;   // true medan medicinbrickan loggar (dubbeltrycksskydd)
-    function quickSave(id, value) {
+    function idagPatch(mutate, changedField) {
       quickChain = quickChain.then(async () => {
         const today = todayISO();
         const old = (await getRecord("mood", today)) || { date: today };
         const rec = { ...old, scores: { ...(old.scores || {}) } };
-        if (rec.scores[id] === value) delete rec.scores[id];   // samma värde = avmarkera
-        else rec.scores[id] = value;
+        mutate(rec);
         delete rec.estimated;            // sparar hon själv är dagen inte uppskattad
         rec.updatedAt = new Date().toISOString();
         // Helt tom post efter avmarkering tas bort i stället för att sparas.
@@ -3597,11 +3626,21 @@
         if (empty) await deleteRecord("mood", today);
         else await addRecord("mood", rec);
         // Håll Mående-vyns state i synk så en senare Spara där inte skriver över.
-        // Bara den ändrade skalan synkas, så osparad text i Mående inte försvinner.
+        // Bara det ändrade fältet synkas, så annat osparat innehåll inte försvinner.
         if (moodDate === today) {
-          if (rec.scores[id] != null) selections[id] = rec.scores[id];
-          else delete selections[id];
-          renderMetric(id);
+          if (changedField.type === "scores") {
+            if (rec.scores[changedField.id] != null) selections[changedField.id] = rec.scores[changedField.id];
+            else delete selections[changedField.id];
+            renderMetric(changedField.id);
+          } else if (changedField.type === "tags") {
+            selectedTags = new Set(rec.tags || []);
+            renderTagChips();
+          } else if (changedField.type === "sleepHours") {
+            document.getElementById("sleep-hours").value =
+              rec.sleepHours != null ? rec.sleepHours : "";
+          } else if (changedField.type === "note") {
+            document.getElementById("mood-note").value = rec.note || "";
+          }
           document.getElementById("mood-estimated").hidden = true;
         }
         quickFlash = true;
@@ -3612,10 +3651,16 @@
         const qc2 = document.getElementById("quick-card");
         if (before != null && qc2) window.scrollBy(0, qc2.getBoundingClientRect().top - before);
       }).catch((err) => {
-        console.error("quickSave", err);
+        console.error("idagPatch", err);
         showToast("Kunde inte spara – försök igen");
       });
       return quickChain;
+    }
+    function quickSave(id, value) {
+      return idagPatch((rec) => {
+        if (rec.scores[id] === value) delete rec.scores[id];   // samma värde = avmarkera
+        else rec.scores[id] = value;
+      }, { id, type: "scores" });
     }
 
     // Statusbrickor överst på Idag: medicin, ev. paus och blödning.
@@ -3883,6 +3928,13 @@
         ? { qid: ae.dataset.qid, value: ae.dataset.value } : null;
       const focusVariant = hadQuickFocus && ae.matches && ae.matches('[data-act="idag-variant"]')
         ? ae.dataset.variant : null;
+      let focusDraft = ae && (ae.id === "idag-note" || ae.id === "idag-sleep")
+        ? { id: ae.id, value: ae.value, start: null, end: null, direction: null } : null;
+      if (focusDraft && ae.id === "idag-note") {
+        focusDraft.start = ae.selectionStart;
+        focusDraft.end = ae.selectionEnd;
+        focusDraft.direction = ae.selectionDirection;
+      }
       const [moodRec, courses, meds, bleed, mood1, mood2, helps, avoid, signal, allMood, pauses] = await Promise.all([
         getRecord("mood", today), getAll("courses"),
         getAll("medication"), getAll("bleeding"),
@@ -3920,15 +3972,39 @@
       html += '<div class="greeting-date">' + dateStr + "</div>";
       // Ordning: statusbrickor, incheckning, Läget just nu, undvik.
       html += buildIdagChips(courses, meds, pauses, bleed, today);
+      // Behåll långlägets fält öppna om en uppdatering just fyllde sista skalan.
+      if (focusDraft && idagVariant === "lang" &&
+          idagKeys().every((id) => moodRec && moodRec.scores && moodRec.scores[id] != null)) {
+        quickEdit = today;
+      }
       html += buildIdagMood(moodRec);
       html += buildLage(recentMood, signal, courses, (helps && helps.text) || "", today);
       html += buildAvoid((avoid && avoid.text) || "");
       quickFlash = false;
 
+      // Om synk hann rendera medan hon skrev, använd senaste texten och caret.
+      if (focusDraft && document.activeElement && document.activeElement.id === focusDraft.id) {
+        const current = document.activeElement;
+        focusDraft.value = current.value;
+        if (focusDraft.id === "idag-note") {
+          focusDraft.start = current.selectionStart;
+          focusDraft.end = current.selectionEnd;
+          focusDraft.direction = current.selectionDirection;
+        }
+      }
       idagContent.innerHTML = html;
 
       // Flytta fokus rätt när kortet fälls ihop/ut, men bara om fokus var i kortet.
-      if (hadQuickFocus) {
+      if (focusDraft) {
+        const input = document.getElementById(focusDraft.id);
+        if (input) {
+          input.value = focusDraft.value;
+          input.focus({ preventScroll: true });
+          if (focusDraft.id === "idag-note" && focusDraft.start != null && focusDraft.end != null) {
+            input.setSelectionRange(focusDraft.start, focusDraft.end, focusDraft.direction || "none");
+          }
+        }
+      } else if (hadQuickFocus) {
         const qc = document.getElementById("quick-card");
         let target = null;
         if (qc) {
@@ -3965,6 +4041,18 @@
       const face = e.target.closest(".face[data-qid]");
       if (face) {
         await quickSave(face.dataset.qid, Number(face.dataset.value));
+        return;
+      }
+      const tag = e.target.closest("[data-idag-tag]");
+      if (tag) {
+        const id = tag.dataset.idagTag;
+        await idagPatch((rec) => {
+          const tags = new Set(rec.tags || []);
+          if (tags.has(id)) tags.delete(id);
+          else tags.add(id);
+          if (tags.size) rec.tags = [...tags];
+          else delete rec.tags;
+        }, { type: "tags" });
         return;
       }
       const actEl = e.target.closest("[data-act]");
@@ -4014,6 +4102,16 @@
           quickEdit = "";
           await renderIdag();
           break;
+        case "idag-sleep-step": {
+          const input = document.getElementById("idag-sleep");
+          if (!input) break;
+          const current = input.value.trim() === "" ? 0 : parseFloat(input.value.replace(",", "."));
+          const next = Math.min(14, Math.max(0,
+            Math.round(((Number.isFinite(current) ? current : 0) + Number(actEl.dataset.delta)) * 2) / 2));
+          input.value = next;
+          await idagPatch((rec) => { rec.sleepHours = next; }, { type: "sleepHours" });
+          break;
+        }
         case "monster":
           showView("monster", "Mönster");
           break;
@@ -4075,6 +4173,27 @@
           await renderIdag();
           break;
         }
+      }
+    });
+
+    idagContent.addEventListener("change", async (e) => {
+      const input = e.target;
+      if (input.id === "idag-sleep") {
+        const raw = input.value.trim();
+        const parsed = raw === "" ? NaN : parseFloat(raw.replace(",", "."));
+        const hours = Number.isFinite(parsed) ? Math.min(14, Math.max(0, parsed)) : null;
+        input.value = hours == null ? "" : hours;
+        await idagPatch((rec) => {
+          if (hours == null) delete rec.sleepHours;
+          else rec.sleepHours = hours;
+        }, { type: "sleepHours" });
+      } else if (input.id === "idag-note") {
+        const note = input.value.trim();
+        input.value = note;
+        await idagPatch((rec) => {
+          if (note) rec.note = note;
+          else delete rec.note;
+        }, { type: "note" });
       }
     });
 

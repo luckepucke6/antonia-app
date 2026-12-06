@@ -89,7 +89,10 @@ Things that live in existing stores rather than their own:
   flipped; stored values keep their meaning.
 - Idag order: greeting -> status chips -> "Hur är det idag?" -> "Läget just nu" -> Undvik.
   The check-in has a "Kort | Lång" switch (`localStorage` `idag-variant`, `idagKeys()`):
-  short = the four `QUICK_KEYS`, long = all `MOOD_METRICS` grouped by area.
+  short = the four `QUICK_KEYS`, long = the whole Mående tab: all `MOOD_METRICS` grouped by area,
+  sleep hours (`#idag-sleep`, before the sleep scale), Snabbval chips (`data-idag-tag`) and Övrigt
+  (`#idag-note`, saved on `change`). Every save goes through `idagPatch(mutate, changedField)`, which
+  merges into today's record and syncs only the changed field into the Mående view.
   The check-in collapses to a summary of her four faces once all scales of the chosen variant are
   filled (`quickEdit` = date string, "Ändra"/"Klar" toggles it, only valid for today).
   `buildLage` is one card that is always shown: AI signal (`daglig-koll`, "Känner du igen
