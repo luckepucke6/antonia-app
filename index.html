@@ -3024,6 +3024,9 @@
 
     async function maybeNotifyMorning() {
       if (DEMO_MODE) return;   // inga riktiga notiser från påhittad data
+      // Partnern har ingen egen dagbok: gamla testomgångar på hans telefon får inte ge notiser.
+      if (partnerMode) return;
+      try { if (localStorage.getItem("partner-user")) return; } catch (_) { return; }
       try {
         if (!("Notification" in window) || Notification.permission !== "granted") return;
         if (new Date().getHours() < 8) return;          // för tidigt på dygnet
